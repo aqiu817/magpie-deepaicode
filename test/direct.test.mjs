@@ -78,7 +78,7 @@ test("resolveLaneVersion：序列耗尽仍 426 时退回默认车道", async () 
   assert.equal(lane, DEFAULT_LANE_VERSION);
 });
 
-test("getDirectModels：POST 请求（2026-12 起只收 POST）+ 带 key 时携带 Api-Key，不传则不带", async () => {
+test("getDirectModels：GET 请求（POST 会被上游 WAF 403，实测 2026-12）+ 带 key 时携带 Api-Key，不传则不带", async () => {
   let captured = null;
   await getDirectModels("https://api.deepai.org", {
     key: "model-key",
@@ -89,7 +89,7 @@ test("getDirectModels：POST 请求（2026-12 起只收 POST）+ 带 key 时携�
     },
   });
   assert.equal(captured.url, "https://api.deepai.org/deepai_code/models");
-  assert.equal(captured.method, "POST");
+  assert.equal(captured.method, "GET");
   assert.equal(captured.headers["Api-Key"], "model-key");
   assert.equal(captured.headers["X-DeepAI-Code-Machine"], "fp");
 
@@ -101,22 +101,25 @@ test("getDirectModels：POST 请求（2026-12 起只收 POST）+ 带 key 时携�
       return jsonResponse({ models: [] });
     },
   });
-  assert.equal(keyless.method, "POST");
+  assert.equal(keyless.method, "GET");
   assert.equal(keyless.headers["Api-Key"], undefined);
 });
 
-test("resolveLaneVersion：探测请求是 POST（GET 被 405 的上游形态下仍能探出车道）", async () => {
+test("resolveLaneVersion：405（无 key GET 的新拒法）也按车道信号跳过，不退默认", async () => {
   const seen = [];
-  const origin = "https://lane-post.test";
+  const origin = "https://lane-405.test";
   const lane = await resolveLaneVersion(origin, {
     fetchImpl: async (url, init) => {
-      seen.push(init.method);
-      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      seen.push(init.headers["X-DeepAI-Code-Theos"]);
+      if (init.headers["X-DeepAI-Code-Theos"] === "6") {
+        return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      }
+      return new Response('{"error":{"code":"method_not_allowed"}}', { status: 405 });
     },
     key: "probe-key",
   });
-  assert.equal(lane, "4");
-  assert.deepEqual(seen, ["POST"]);
+  assert.equal(lane, "6");
+  assert.deepEqual(seen, ["4", "5", "6"]);
 });
 
 test("getTheos：URL 与头正确", async () => {

@@ -83,15 +83,15 @@ async function probeLane(origin, { fetchImpl, key = "" } = {}) {
   return DEFAULT_LANE_VERSION;
 }
 
-/** POST /deepai_code/models。2026-11-14 起要求 Api-Key（无 key 直接 401）；
- * 2026-12 起只收 POST（GET → 405 method_not_allowed）。车道头与机器指纹照旧。 */
+/** GET /deepai_code/models。2026-11-14 起要求 Api-Key（无 key 直接 401）；
+ * 2026-12 起无 key 的 GET 变为 405（method_not_allowed），带 key 的 GET 仍 200；
+ * **不要改 POST**——POST /models 会被上游 WAF 直接 403（HTML，实测 2026-12-02）。
+ * 车道头与机器指纹照旧。 */
 export async function getDirectModels(
   origin,
   { key = "", machineFp = "", laneVersion = DEFAULT_LANE_VERSION, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {},
 ) {
   return fetchJson(`${directBase(origin)}/models`, {
-    method: "POST",
-    body: {},
     fetchImpl,
     headers: directHeaders({ key, machineFp, laneVersion }),
     timeoutMs,
