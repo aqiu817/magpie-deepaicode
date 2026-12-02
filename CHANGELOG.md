@@ -51,6 +51,24 @@ QingLong-C 的方案，经 maintainer 复核后并入）：
 - 测试 78 → 79（满额/部分使用/未发放三类断言，迁移自 #10 并适配
   normalizeAllowance 路径）。
 
+- 测试 78 → 79（满额/部分使用/未发放三类断言，迁移自 #10 并适配
+  normalizeAllowance 路径）。
+
+**401 文案透传**（回应 [#13](https://github.com/aqiu817/magpie-deepaicode/issues/13)，
+上游 2026-12 起对数据中心/代理出口 IP 的注册用户返回
+`401 "DeepAI is not available with a VPN..."`）：
+
+- **401 带 VPN 文案时透传上游原话并给出指引**，不再笼统报"登录已失效"，
+  也不再让 magpie 把账号标记成已退出（`signIn: "kept"`）——VPN 风控下
+  重新登录救不了 IP 风控，只会白折腾。经 magpie core 源码核实：VPN 判定
+  挂在 key 校验成功之后、按出口 IP 对注册用户打分（假 key 仍是普通
+  `auth_required`），换桌面端同款头伪装无效，web 主站同出口不受影响。
+- **缓解**：换住宅性质的出口（家宽/商宽 ISP）；`desktop_auth/exchange`
+  登录端点不受该风控影响，重新登录链路不受影响。
+- **附带发现**：上游 `/models` 已改为只收 POST（GET → `405
+  method_not_allowed`）；现有车道探测遇 405/401 会安全退回默认车道，
+  真实请求不受影响；探测改 POST 留待下个版本。
+
 ## 0.2.6 — 2026-11-23
 
 回应 [issue #11](https://github.com/aqiu817/magpie-deepaicode/issues/11)（目录 1M vs 实测截断）：

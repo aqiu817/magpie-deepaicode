@@ -53,14 +53,30 @@ export function parseResetTime(value) {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+/** 上游 VPN 风控的判别词（401 文案，2026-12 起；见 issue #13 探测记录）。 */
+const VPN_BLOCKED_RE = /not available with a VPN|vpn[- ]?blocked|datacenter ip/i;
+
 /** 把错误变成用户能看懂的一句话（不泄露 Key）。 */
 export function describeError(err, { lang = "zh" } = {}) {
   const status = Number(err?.status ?? 0);
   const raw = String(err?.message ?? err ?? "");
 
-  if (status === 401) return t(lang, "errSignInExpired");
+  if (status === 401) {
+    // 上游 VPN 风控（2026-12 起）与登录失效同码不同因：透传上游原话并给出动作指引，
+    // 避免把风控误标成登录失效、诱导用户白白重登。
+    if (VPN_BLOCKED_RE.test(raw)) return t(lang, "errVpnBlocked", { upstream: extractUpstreamMessage(raw) });
+    return t(lang, "errSignInExpired");
+  }
   if (status === 426) return t(lang, "errLane");
   if (/redirect/i.test(raw)) return t(lang, "errRedirect");
   if (/timeout|timed out|AbortError/i.test(raw)) return t(lang, "errTimeout");
   return raw || t(lang, "errSignInExpired");
+}
+
+/** 从 HttpError 的 message 里剥出上游原话（"OP → HTTP 401: <message>" 的 <message> 段）。 */
+export function extractUpstreamMessage(raw) {
+  // HttpError 的 message 形如 "GET https://x → HTTP 401: <message>"；取最后一个 ": " 之后
+  const idx = raw.lastIndexOf(": ");
+  const msg = idx >= 0 ? raw.slice(idx + 2) : raw;
+  return msg.length > 200 ? `${msg.slice(0, 199)}…` : msg;
 }
