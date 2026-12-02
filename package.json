@@ -21,7 +21,7 @@
     "deepai",
     "magpie"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aqiu817/magpie-deepaicode.git"
