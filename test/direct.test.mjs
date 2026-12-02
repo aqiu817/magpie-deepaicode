@@ -78,17 +78,18 @@ test("resolveLaneVersion：序列耗尽仍 426 时退回默认车道", async () 
   assert.equal(lane, DEFAULT_LANE_VERSION);
 });
 
-test("getDirectModels：2026-11-14 起上游要求鉴权——带 key 时携带 Api-Key，不传则不带", async () => {
+test("getDirectModels：POST 请求（2026-12 起只收 POST）+ 带 key 时携带 Api-Key，不传则不带", async () => {
   let captured = null;
   await getDirectModels("https://api.deepai.org", {
     key: "model-key",
     machineFp: "fp",
     fetchImpl: async (url, init) => {
-      captured = { url, headers: init.headers };
+      captured = { url, method: init.method, headers: init.headers };
       return jsonResponse({ models: [] });
     },
   });
   assert.equal(captured.url, "https://api.deepai.org/deepai_code/models");
+  assert.equal(captured.method, "POST");
   assert.equal(captured.headers["Api-Key"], "model-key");
   assert.equal(captured.headers["X-DeepAI-Code-Machine"], "fp");
 
@@ -96,11 +97,26 @@ test("getDirectModels：2026-11-14 起上游要求鉴权——带 key 时携带 
   await getDirectModels("https://api.deepai.org", {
     machineFp: "fp",
     fetchImpl: async (url, init) => {
-      keyless = { headers: init.headers };
+      keyless = { method: init.method, headers: init.headers };
       return jsonResponse({ models: [] });
     },
   });
+  assert.equal(keyless.method, "POST");
   assert.equal(keyless.headers["Api-Key"], undefined);
+});
+
+test("resolveLaneVersion：探测请求是 POST（GET 被 405 的上游形态下仍能探出车道）", async () => {
+  const seen = [];
+  const origin = "https://lane-post.test";
+  const lane = await resolveLaneVersion(origin, {
+    fetchImpl: async (url, init) => {
+      seen.push(init.method);
+      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    },
+    key: "probe-key",
+  });
+  assert.equal(lane, "4");
+  assert.deepEqual(seen, ["POST"]);
 });
 
 test("getTheos：URL 与头正确", async () => {

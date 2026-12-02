@@ -65,9 +65,10 @@ QingLong-C 的方案，经 maintainer 复核后并入）：
   `auth_required`），换桌面端同款头伪装无效，web 主站同出口不受影响。
 - **缓解**：换住宅性质的出口（家宽/商宽 ISP）；`desktop_auth/exchange`
   登录端点不受该风控影响，重新登录链路不受影响。
-- **附带发现**：上游 `/models` 已改为只收 POST（GET → `405
-  method_not_allowed`）；现有车道探测遇 405/401 会安全退回默认车道，
-  真实请求不受影响；探测改 POST 留待下个版本。
+- **附带发现并修复**：上游 `/models` 已改为只收 POST（GET → `405
+  method_not_allowed`）。`getDirectModels` 与车道探测随之改 POST（匿名探测
+  的旧 GET 路径会全 405）；`probeLane` 对 405 也做跳过处理，混合新旧形态
+  的过渡期都能安全探测。车道值 4/6/8 实测仍被受理（POST）。
 
 ## 0.2.6 — 2026-11-23
 

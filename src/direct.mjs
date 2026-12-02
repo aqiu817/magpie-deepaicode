@@ -76,19 +76,22 @@ async function probeLane(origin, { fetchImpl, key = "" } = {}) {
       await getDirectModels(origin, { key, machineFp, laneVersion: lane, fetchImpl });
       return lane;
     } catch (err) {
-      if (err instanceof HttpError && err.status === 426) continue;
+      if (err instanceof HttpError && (err.status === 426 || err.status === 405)) continue;
       return DEFAULT_LANE_VERSION;
     }
   }
   return DEFAULT_LANE_VERSION;
 }
 
-/** GET /deepai_code/models。2026-11-14 起需要 Api-Key（无 key 直接 401）；车道头与机器指纹照旧。 */
+/** POST /deepai_code/models。2026-11-14 起要求 Api-Key（无 key 直接 401）；
+ * 2026-12 起只收 POST（GET → 405 method_not_allowed）。车道头与机器指纹照旧。 */
 export async function getDirectModels(
   origin,
   { key = "", machineFp = "", laneVersion = DEFAULT_LANE_VERSION, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {},
 ) {
   return fetchJson(`${directBase(origin)}/models`, {
+    method: "POST",
+    body: {},
     fetchImpl,
     headers: directHeaders({ key, machineFp, laneVersion }),
     timeoutMs,
