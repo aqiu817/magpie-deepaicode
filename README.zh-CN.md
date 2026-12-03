@@ -132,4 +132,4 @@ node scripts/probe.mjs                    # 协议取证（脱敏）
 
 ## 许可
 
-MIT。协议知识最初借助 DeepAICode2API（MIT）梳理，见 [NOTICE](./NOTICE)。
+Apache-2.0（0.2.7 及之前为 MIT，不可追溯变更）。协议知识最初借助 DeepAICode2API（MIT）梳理，见 [NOTICE](./NOTICE)。

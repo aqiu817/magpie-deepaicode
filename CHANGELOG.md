@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.8 — 2026-12-03
+
+**401 文案透传**（回应 [#13](https://github.com/aqiu817/magpie-deepaicode/issues/13)，
+上游 2026-12 起对数据中心/代理出口 IP 的注册用户返回
+`401 "DeepAI is not available with a VPN..."`）：
+
+- **401 带 VPN 文案时透传上游原话并给出指引**，不再笼统报"登录已失效"，
+  也不再让 magpie 把账号标记成已退出（`signIn: "kept"`）——VPN 风控下
+  重新登录救不了 IP 风控，只会白折腾。经 magpie core 源码核实：VPN 判定
+  挂在 key 校验成功之后、按出口 IP 对注册用户打分（假 key 仍是普通
+  `auth_required`），换桌面端同款头伪装无效，web 主站同出口不受影响。
+- **按上游 `code`/`type` 识别**（`not_available`）：第二位报告者
+  lwj19959632901-alt 的独立复现（Vultr 机房段，同 key `/models` 200、
+  `/get_usage_summary` 200、仅 `/theos` 401）指出上游 VPN 拒绝的错误体是
+  **顶层平铺** `{message, type, code}`（非 OpenAI 风格 `{error:{...}}` 包一层），
+  此前解析拿不到 `code`——`parseErrorPayload` 已补顶层 `type/code` 采集，
+  判别词之外再认 `code`，上游文案若变仍能识别。
+- **缓解**：换住宅性质的出口（家宽/商宽 ISP）；`desktop_auth/exchange`
+  登录端点不受该风控影响，重新登录链路不受影响。
+- **附带发现**：上游对**无 key 的 `GET /models`** 回 `405 method_not_allowed`
+  （12 月新形态；带 key 的 GET 仍 200，POST 会被 WAF 403 HTML——不要改 POST）。
+  车道探测遇 405 也按车道信号跳过（与 426 同权），新旧形态过渡期都安全；
+  探测对非 426/405 的错误仍立即退回默认车道，真实请求不受影响。
+- 测试 84 → 85（VPN 文案/code 判别 5 项 + 405 探测容错）。
+- 本版起插件协议改为 Apache-2.0（旧 npm 版本 MIT 不可改，随本次发布自然生效）。
+
 ## 0.2.7 — 2026-11-26
 
 **图像输入修复**（回应 [#8](https://github.com/aqiu817/magpie-deepaicode/issues/8) 与
@@ -50,25 +76,6 @@ QingLong-C 的方案，经 maintainer 复核后并入）：
   `resetsAt` 不变。`granted = 0`（未发放）时仍然不发，保持"没读数"语义。
 - 测试 78 → 79（满额/部分使用/未发放三类断言，迁移自 #10 并适配
   normalizeAllowance 路径）。
-
-- 测试 78 → 79（满额/部分使用/未发放三类断言，迁移自 #10 并适配
-  normalizeAllowance 路径）。
-
-**401 文案透传**（回应 [#13](https://github.com/aqiu817/magpie-deepaicode/issues/13)，
-上游 2026-12 起对数据中心/代理出口 IP 的注册用户返回
-`401 "DeepAI is not available with a VPN..."`）：
-
-- **401 带 VPN 文案时透传上游原话并给出指引**，不再笼统报"登录已失效"，
-  也不再让 magpie 把账号标记成已退出（`signIn: "kept"`）——VPN 风控下
-  重新登录救不了 IP 风控，只会白折腾。经 magpie core 源码核实：VPN 判定
-  挂在 key 校验成功之后、按出口 IP 对注册用户打分（假 key 仍是普通
-  `auth_required`），换桌面端同款头伪装无效，web 主站同出口不受影响。
-- **缓解**：换住宅性质的出口（家宽/商宽 ISP）；`desktop_auth/exchange`
-  登录端点不受该风控影响，重新登录链路不受影响。
-- **附带发现**：上游对**无 key 的 `GET /models`** 回 `405 method_not_allowed`
-  （12 月新形态；带 key 的 GET 仍 200，POST 会被 WAF 403 HTML——不要改 POST）。
-  车道探测遇 405 也按车道信号跳过（与 426 同权），新旧形态过渡期都安全；
-  探测对非 426/405 的错误仍立即退回默认车道，真实请求不受影响。
 
 ## 0.2.6 — 2026-11-23
 
