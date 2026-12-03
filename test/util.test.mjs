@@ -32,6 +32,16 @@ test("describeError：401 VPN 文案长度截到 200 并加省略号", () => {
   assert.match(msg, /…。这不是登录失效|…\. /u);
 });
 
+test("describeError：401 上游 code=not_available（顶层平铺体）也识别为 VPN 风控", () => {
+  // lwj19959632901-alt 报的形态：顶层 {message, type, code}，不是 {error:{...}} 包一层
+  const err = new HttpError({ op: "GET https://api.deepai.org/deepai_code/theos", status: 401, body: JSON.stringify({ message: "DeepAI is not available with a VPN. Disconnect and try your request again.", type: "not_available", code: "not_available" }) });
+  assert.equal(err.code, "not_available");
+  const zh = describeError(err);
+  assert.match(zh, /数据中心\/代理 IP/);
+  assert.match(zh, /not available with a VPN/);
+  assert.doesNotMatch(zh, /登录已失效/);
+});
+
 test("extractUpstreamMessage：剥出 '): ' 之后的上游原话并截断", () => {
   assert.equal(extractUpstreamMessage("GET https://x → HTTP 401: boom"), "boom");
   assert.equal(extractUpstreamMessage("no-prefix"), "no-prefix");

@@ -21,7 +21,8 @@ export class HttpError extends Error {
   }
 }
 
-/** 解析两种错误体：OpenAI 风格 {error:{message,type,code}} 与纯文本。 */
+/** 解析两种错误体：OpenAI 风格 {error:{message,type,code}}、顶层平铺 {message,type,code}
+ *  （上游 /theos 的 VPN 拒绝是顶层平铺形态，2026-12 实测）与纯文本。 */
 export function parseErrorPayload(body, contentType = "") {
   const text = String(body ?? "").slice(0, 400);
   try {
@@ -35,7 +36,14 @@ export function parseErrorPayload(body, contentType = "") {
       };
     }
     if (typeof error === "string") return { message: error, type: "", code: "" };
-    if (typeof data?.message === "string") return { message: data.message, type: "", code: "" };
+    // 顶层平铺形态（/theos 的 VPN 拒绝）：message/type/code 都在第一层
+    if (typeof data?.message === "string") {
+      return {
+        message: data.message,
+        type: String(data.type ?? "").trim(),
+        code: String(data.code ?? "").trim(),
+      };
+    }
   } catch {
     // 不是 JSON：按文本处理
   }

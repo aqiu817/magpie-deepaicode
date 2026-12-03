@@ -53,8 +53,10 @@ export function parseResetTime(value) {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-/** 上游 VPN 风控的判别词（401 文案，2026-12 起；见 issue #13 探测记录）。 */
+/** 上游 VPN 风控的判别词（401 文案，2026-12 起；见 issue #13 探测记录）。
+ *  文案匹配之外也认上游 code/type（`not_available`）——文案若变仍能识别。 */
 const VPN_BLOCKED_RE = /not available with a VPN|vpn[- ]?blocked|datacenter ip/i;
+const VPN_BLOCKED_CODES = new Set(["not_available", "vpn_blocked"]);
 
 /** 把错误变成用户能看懂的一句话（不泄露 Key）。 */
 export function describeError(err, { lang = "zh" } = {}) {
@@ -64,7 +66,10 @@ export function describeError(err, { lang = "zh" } = {}) {
   if (status === 401) {
     // 上游 VPN 风控（2026-12 起）与登录失效同码不同因：透传上游原话并给出动作指引，
     // 避免把风控误标成登录失效、诱导用户白白重登。
-    if (VPN_BLOCKED_RE.test(raw)) return t(lang, "errVpnBlocked", { upstream: extractUpstreamMessage(raw) });
+    const upstreamCode = String(err?.upstream?.code ?? err?.code ?? "").toLowerCase();
+    if (VPN_BLOCKED_RE.test(raw) || VPN_BLOCKED_CODES.has(upstreamCode)) {
+      return t(lang, "errVpnBlocked", { upstream: extractUpstreamMessage(raw) });
+    }
     return t(lang, "errSignInExpired");
   }
   if (status === 426) return t(lang, "errLane");
