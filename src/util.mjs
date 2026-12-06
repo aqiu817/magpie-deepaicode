@@ -1,6 +1,10 @@
 // 通用工具（纯函数，方便单测）。
 
 import { t } from "./i18n.mjs";
+// VPN 风控判别的唯一实现放在 fetch.mjs（isVpnBlockedBody），此处只做文案映射；
+// 为避免 util→fetch 的循环依赖，这里用延迟 import 不可行（同步函数），改为
+// 判别词复制一份并加对账测试（test/util.test.mjs 锁两处一致）。
+import { VPN_BLOCKED_RE, VPN_BLOCKED_CODES } from "./vpn-signal.mjs";
 
 /** 去掉首尾空白与末尾斜杠。 */
 export function trimSlash(value) {
@@ -52,11 +56,6 @@ export function parseResetTime(value) {
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
-
-/** 上游 VPN 风控的判别词（401 文案，2026-12 起；见 issue #13 探测记录）。
- *  文案匹配之外也认上游 code/type（`not_available`）——文案若变仍能识别。 */
-const VPN_BLOCKED_RE = /not available with a VPN|vpn[- ]?blocked|datacenter ip/i;
-const VPN_BLOCKED_CODES = new Set(["not_available", "vpn_blocked"]);
 
 /** 把错误变成用户能看懂的一句话（不泄露 Key）。 */
 export function describeError(err, { lang = "zh" } = {}) {

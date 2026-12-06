@@ -103,6 +103,7 @@ HTTP_PROXY=http://127.0.0.1:7897 HTTPS_PROXY=http://127.0.0.1:7897 NO_PROXY=loca
 |---|---|---|
 | `403` / `email_unverified` | 邮箱未验证 | 点 DeepAI 发来的验证链接 |
 | `401` | Key 失效（重新登录会换 Key） | 桌面端重新登录，或粘贴新 Key |
+| `401` "not available with a VPN" / `not_available` | **出口 IP 风控**（2026-12 起：数据中心/代理 IP 被拒；同一把 key 住宅出口回 `auth_required` 正常、机房出口回 `not_available`） | **不是登录失效，不用重登**——把代理出口换成住宅性质（家宽/商宽 ISP）即可。插件 0.2.9 起会透传此文案并不标记账号 |
 | 网页能登、API 立刻 `302`/`401` | 读到旧凭据 | 重新读取桌面端凭据文件 |
 | `426` "This version … no longer supported" | 上游抬高了车道版本 | `laneVersion: "auto"`（0.2.1 起默认）会自动跟进；旧版插件需要升级 |
 | `400` "This request is not one DeepAI Code sends." | 旧版插件（<0.2.1）触发上游客户端校验——Node 宿主下是默认 `user-agent: node` 所致 | 升级插件到 0.2.1+ |

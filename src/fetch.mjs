@@ -17,7 +17,9 @@ import {
   SHAPE_SYSTEM_MESSAGE,
 } from "./constants.mjs";
 import { directBase, directHeaders, resolveLaneVersion } from "./direct.mjs";
+import { parseErrorPayload } from "./http.mjs";
 import { t, resolveLang } from "./i18n.mjs";
+import { VPN_BLOCKED_CODES, VPN_BLOCKED_RE } from "./vpn-signal.mjs";
 import { resolveAccountSettings } from "./modes.mjs";
 
 const CHAT_SUFFIX = "/chat/completions";
@@ -205,6 +207,13 @@ export function guardStreamTruncation(res) {
   return new Response(watched, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** 上游 VPN 风控（2026-12 起，issue #13）的响应判别：401 体带该文案、或
+ *  code/type 为 not_available。auth_required 是普通鉴权失败（不算）。 */
+export function isVpnBlockedBody(body, upstream = {}) {
+  if (VPN_BLOCKED_CODES.has(String(upstream.code ?? "").toLowerCase()) || VPN_BLOCKED_CODES.has(String(upstream.type ?? "").toLowerCase())) return true;
+  return VPN_BLOCKED_RE.test(String(body ?? ""));
+}
+
 /**
  * 错误语义映射（见 PROTOCOL.md）。
  * 2xx 交由 guardStreamTruncation 检查流式截断；非 2xx 做语义映射。
@@ -215,6 +224,30 @@ export async function guardResponse(res) {
   if (res.status === 409) {
     const body = await res.text();
     return rebuildResponse(res, { status: 429, body });
+  }
+
+  if (res.status === 401) {
+    // 上游 VPN/出口 IP 风控与登录失效同码不同因：不带头时 magpie core 会按
+    // 401 把账号标成登录失效（notePluginSignIn 默认按状态码）——用户重登
+    // 救不了 IP 风控，只会在"重登 → 一用就掉"里打转（#13）。识别出 VPN
+    // 拒绝时：kept（不标账号）+ 错误体改写为带指引的可读文案。
+    const body = await res.text();
+    if (isVpnBlockedBody(body, parseErrorPayload(body))) {
+      const upstream = parseErrorPayload(body);
+      const message = upstream.message || String(body ?? "").slice(0, 200);
+      return rebuildResponse(res, {
+        status: 401,
+        body: JSON.stringify({
+          error: {
+            message: `${message} — this exit IP was rejected by upstream (datacenter/proxy IP). This is not a sign-in failure; switch to a residential exit. / 上游拒绝了当前网络出口（数据中心/代理 IP）。这不是登录失效——换住宅性质的出口（家宽/商宽）即可，无需重新登录。`,
+            type: "vpn_blocked",
+            code: "vpn_blocked",
+          },
+        }),
+        extraHeaders: { "X-Magpie-Sign-In": "kept" },
+      });
+    }
+    return rebuildResponse(res, { body });
   }
 
   if (res.status === 403) {

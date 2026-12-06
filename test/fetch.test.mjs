@@ -2,11 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { VERSION } from "../src/constants.mjs";
-import { createLoader, guardResponse, normalizeIncomingUrl, shapeRequestBody, splitMixedImageMessages } from "../src/fetch.mjs";
+import { createLoader, guardResponse, isVpnBlockedBody, normalizeIncomingUrl, shapeRequestBody, splitMixedImageMessages } from "../src/fetch.mjs";
 import { resolveAccountSettings } from "../src/modes.mjs";
+import { VPN_BLOCKED_CODES, VPN_BLOCKED_RE } from "../src/vpn-signal.mjs";
 
 const CHAT = "/chat/completions";
 const FAKE_KEY = "fake-deepai-key-0001";
+
+test("vpn-signal：util 与 fetch 共用同一判别（防两处正则漂移）", () => {
+  // util.mjs 从 vpn-signal.mjs import，fetch.mjs 也是——这里锁 vpn-signal 的内容
+  assert.deepEqual([...VPN_BLOCKED_CODES].sort(), ["not_available", "vpn_blocked"]);
+  assert.match(VPN_BLOCKED_RE.source, /not available with a VPN/);
+});
 
 function directAuth(options = {}) {
   return { type: "api", key: FAKE_KEY, metadata: { mode: "direct", ...options } };
@@ -294,6 +301,42 @@ test("shapeRequestBody：带 query string 的端点同样整形", () => {
   assert.equal(chat.messages[0].role, "system");
   const responses = JSON.parse(shapeRequestBody("https://x/responses?beta=1", JSON.stringify({ input: [] })));
   assert.ok(responses.instructions);
+});
+
+test("guardResponse：401 VPN 风控 → X-Magpie-Sign-In: kept + 错误体带指引（不标账号失效）", async () => {
+  const res = await guardResponse(
+    new Response('{"message":"DeepAI is not available with a VPN. Disconnect and try your request again.","type":"not_available","code":"not_available"}', {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+  assert.equal(res.status, 401);
+  // 关键：kept——magpie core 的 notePluginSignIn 不再把账号标成登录失效
+  assert.equal(res.headers.get("x-magpie-sign-in"), "kept");
+  const payload = await res.json();
+  assert.equal(payload.error.code, "vpn_blocked");
+  assert.match(payload.error.message, /not available with a VPN/); // 上游原话保留
+  assert.match(payload.error.message, /不是登录失效|sign-in failure/i);
+});
+
+test("guardResponse：401 普通鉴权失败（auth_required）不加 kept 头", async () => {
+  const res = await guardResponse(
+    new Response('{"error":{"message":"Sign in to DeepAI to use DeepAI Code.","type":"auth_required","code":"auth_required"}}', {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+  assert.equal(res.status, 401);
+  assert.equal(res.headers.get("x-magpie-sign-in"), null, "普通 401 必须保持无头，让 core 按状态码标账号");
+  await res.text();
+});
+
+test("isVpnBlockedBody：code/type 判别 + 文案判别 + auth_required 不误判", () => {
+  assert.equal(isVpnBlockedBody("anything", { code: "not_available" }), true);
+  assert.equal(isVpnBlockedBody("anything", { type: "not_available" }), true);
+  assert.equal(isVpnBlockedBody("DeepAI is not available with a VPN. Disconnect and try again.", {}), true);
+  assert.equal(isVpnBlockedBody("Sign in to DeepAI to use DeepAI Code.", { code: "auth_required", type: "auth_required" }), false);
+  assert.equal(isVpnBlockedBody("", {}), false);
 });
 
 test("guardResponse：409 session_busy → 429，Retry-After 夹到 30s", async () => {

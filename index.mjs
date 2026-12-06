@@ -19,7 +19,7 @@ import {
   USAGE_TTL_OK_MS,
 } from "./src/constants.mjs";
 import { directBase, getDirectModels, getTheos as getDirectTheos, getUsageSummary, normalizeAllowance, resolveLaneVersion } from "./src/direct.mjs";
-import { createLoader, normalizeIncomingUrl, guardResponse, loaderTargets, sessionAffinityHeaders } from "./src/fetch.mjs";
+import { createLoader, isVpnBlockedBody, normalizeIncomingUrl, guardResponse, loaderTargets, sessionAffinityHeaders } from "./src/fetch.mjs";
 import { HttpError } from "./src/http.mjs";
 import { ICON_DATA_URI } from "./src/icon.mjs";
 import { resolveLang, t } from "./src/i18n.mjs";
@@ -91,8 +91,7 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
         if (err instanceof HttpError && err.status === 401) {
           // 上游 VPN 风控（2026-12 起）与登录失效同码不同因：不是登录失效，
           // 不让 magpie 把账号标记成已退出（否则用户会白白重登，重登也救不了 IP 风控）。
-          const upstreamCode = String(err?.upstream?.code ?? err?.code ?? "").toLowerCase();
-          if (/not available with a VPN|datacenter ip/i.test(String(err?.message ?? "")) || upstreamCode === "not_available") {
+          if (isVpnBlockedBody(err.message, err.upstream)) {
             await log("warn", `upstream VPN/IP block: ${err.message}`);
             throw Object.assign(new Error(t(lang, "errVpnBlocked", { upstream: extractUpstreamMessage(err.message) })), { signIn: "kept" });
           }

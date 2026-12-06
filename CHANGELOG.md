@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.9 — 2026-12-06
+
+**推理链路（chat/completions）的 401 VPN 风控不再误标账号**
+（[#13](https://github.com/aqiu817/magpie-deepaicode/issues/13)
+lwj19959632901-alt 的第二轮复现与定位）：
+
+- 0.2.8 只覆盖了 `models()` 与额度/签到路径；推理请求的 401 由 loader 的
+  `guardResponse` 返回，不带 `X-Magpie-Sign-In` 头——magpie core 的
+  `notePluginSignIn` 头缺失时按状态码默认把账号标成登录失效，用户侧就是
+  "重登 → 一用就掉 → 再重登" 的死循环。本版补齐：`guardResponse` 识别出
+  上游 VPN 拒绝（体带 "not available with a VPN" 或 `code`/`type` 为
+  `not_available`）时，加 `X-Magpie-Sign-In: kept`（不标账号），并把错误体
+  改写为带中英指引的可读文案（换住宅出口，无需重登）。
+- 判别信号统一到 `src/vpn-signal.mjs`（文案正则 + code 集合），`describeError`
+  / `models()` / `guardResponse` 三处共用，杜绝各自漂移。
+- 普通 `auth_required` 401 仍保持无头，core 按状态码标账号的语义不变。
+- README 排查表补一行：同一把 key 住宅出口 `auth_required`、机房出口
+  `not_available`——闸门按出口 IP 分流，与 key 是否有效无关。
+- 测试 85 → 89（guardResponse VPN/普通 401 分叉、isVpnBlockedBody、判别
+  对账）。
+
 ## 0.2.8 — 2026-12-03
 
 **401 文案透传**（回应 [#13](https://github.com/aqiu817/magpie-deepaicode/issues/13)，
