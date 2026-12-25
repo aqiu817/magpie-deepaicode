@@ -107,6 +107,75 @@ test("usage：403 签到上限 → 中性展示 + 进程内长缓存，不再打
   }
 });
 
+test("usage/checkin：403 check_in_refused（新文案）→ 中性展示 + 长锁，不再打上游", async () => {
+  let calls = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    if (String(url).endsWith("/theos")) {
+      return new Response(
+        JSON.stringify({ error: { message: "DeepAI models are temporarily unavailable. Try again later.", type: "check_in_refused", code: "check_in_refused" } }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ plan: "Free", credits_remaining: 0 }), { status: 200 });
+  };
+  try {
+    const hooks = await DeepAICodePlugin({ magpie: { options: { laneVersion: "4" } } }, {});
+    const getAuth = async () => ({ type: "api", key: "k", accountId: "acc-refused", metadata: { mode: "direct" } });
+    const a = await hooks.auth.usage(getAuth);
+    assert.equal(a.error, undefined, "不应显示红色报错");
+    assert.match(a.windows[0].display, /明日恢复/);
+    const before = calls;
+    const c = await hooks.auth.checkin(getAuth);
+    assert.equal(calls, before, "锁定期间 checkin 不再请求 /theos");
+    assert.equal(c.outcome, "ineligible");
+    assert.match(c.message, /明日自动恢复/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("checkin：回传 check_in nonce + beacon，并在 seconds/2 内不重复打 /theos", async () => {
+  const nonceA = "a".repeat(32);
+  const nonceB = "b".repeat(32);
+  let calls = 0;
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls += 1;
+    seen.push({ nonce: init.headers["X-DeepAI-Code-Check-In"], beacon: init.headers["X-DeepAI-Code-Beacon"] });
+    if (calls === 1) {
+      return new Response(
+        JSON.stringify({ enabled: true, balance: "0", granted: "0", check_in: { nonce: nonceA, seconds: 0.02 } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({ enabled: true, balance: "100", granted: "100", refresh_at: "2026-12-26T00:00:00+00:00", check_in: { nonce: nonceB, seconds: 600 } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const hooks = await DeepAICodePlugin({ magpie: { options: { laneVersion: "4" } } }, {});
+    const getAuth = async () => ({ type: "api", key: "k", accountId: "acc-handshake", metadata: { mode: "direct" } });
+    const first = await hooks.auth.checkin(getAuth);
+    assert.equal(first.outcome, "failed");
+    const second = await hooks.auth.checkin(getAuth);
+    assert.equal(second.outcome, "failed", "半衰期内复用缓存响应");
+    assert.equal(calls, 1, "半衰期内不重复 /theos");
+    await new Promise((r) => setTimeout(r, 30));
+    const third = await hooks.auth.checkin(getAuth);
+    assert.equal(third.outcome, "claimed");
+    assert.equal(calls, 2);
+    assert.equal(seen[0].nonce, undefined, "冷启动第一次不带 nonce");
+    assert.equal(seen[1].nonce, nonceA, "第二次回传上一轮 nonce");
+    assert.match(seen[1].beacon, /^v=\d+\.\d+\.\d+;up=\d+;pi=0$/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("resolveOptions：magpie options 与显式参数合并、类型收敛", () => {
   const opts = resolveOptions(
     { magpie: { options: { laneVersion: " 3 ", baseOrigin: " https://api.deepai.org/ " } } },

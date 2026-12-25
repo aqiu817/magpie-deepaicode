@@ -8,6 +8,7 @@ import {
   getDirectModels,
   getTheos,
   normalizeAllowance,
+  normalizeCheckIn,
   resolveLaneVersion,
 } from "../src/direct.mjs";
 import { DEFAULT_LANE_VERSION, VERSION } from "../src/constants.mjs";
@@ -122,7 +123,7 @@ test("resolveLaneVersion：405（无 key GET 的新拒法）也按车道信号�
   assert.deepEqual(seen, ["4", "5", "6"]);
 });
 
-test("getTheos：URL 与头正确", async () => {
+test("getTheos：URL 与头正确；带 nonce/beacon 时发送签到握手头", async () => {
   let captured = null;
   await getTheos("https://api.deepai.org", {
     key: "k",
@@ -134,6 +135,34 @@ test("getTheos：URL 与头正确", async () => {
   });
   assert.equal(captured.url, "https://api.deepai.org/deepai_code/theos");
   assert.equal(captured.headers["Api-Key"], "k");
+  assert.equal(captured.headers["X-DeepAI-Code-Check-In"], undefined);
+  assert.equal(captured.headers["X-DeepAI-Code-Beacon"], undefined);
+
+  const nonce = "0123456789abcdef0123456789abcdef";
+  const beacon = "v=magpie-deepaicode/0.2.9;up=12;pi=0";
+  await getTheos("https://api.deepai.org", {
+    key: "k",
+    machineFp: "fp",
+    checkInNonce: nonce,
+    beacon,
+    fetchImpl: async (url, init) => {
+      captured = { url, headers: init.headers };
+      return jsonResponse({ enabled: true, balance: "200.00000", granted: "200.00000" });
+    },
+  });
+  assert.equal(captured.headers["X-DeepAI-Code-Check-In"], nonce);
+  assert.equal(captured.headers["X-DeepAI-Code-Beacon"], beacon);
+});
+
+test("normalizeCheckIn：解析 check_in 挑战，非法值返回 null", () => {
+  const nonce = "0123456789ABCDEF0123456789abcdef";
+  assert.deepEqual(normalizeCheckIn({ check_in: { nonce, seconds: 600 } }), {
+    nonce: nonce.toLowerCase(),
+    seconds: 600,
+  });
+  assert.equal(normalizeCheckIn({ check_in: { nonce: "short", seconds: 600 } }), null);
+  assert.equal(normalizeCheckIn({ check_in: { nonce, seconds: 0 } }), null);
+  assert.equal(normalizeCheckIn({}), null);
 });
 
 test("normalizeAllowance：字符串数值与 refresh_at 归一化", () => {

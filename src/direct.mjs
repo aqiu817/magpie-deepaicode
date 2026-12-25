@@ -98,16 +98,41 @@ export async function getDirectModels(
   });
 }
 
+/** /theos 签到握手头：上一轮下发的 nonce，以及客户端心跳。 */
+export const HEADER_CHECK_IN = "X-DeepAI-Code-Check-In";
+export const HEADER_BEACON = "X-DeepAI-Code-Beacon";
+
 /** GET /deepai_code/theos → 账号的免费额度/余额（balance/granted 是字符串）。 */
 export async function getTheos(
   origin,
-  { key, machineFp = "", laneVersion = DEFAULT_LANE_VERSION, fetchImpl = globalThis.fetch, timeoutMs = 15_000 } = {},
+  {
+    key,
+    machineFp = "",
+    laneVersion = DEFAULT_LANE_VERSION,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 15_000,
+    checkInNonce = "",
+    beacon = "",
+  } = {},
 ) {
+  const headers = directHeaders({ key, machineFp, laneVersion });
+  if (checkInNonce) headers[HEADER_CHECK_IN] = String(checkInNonce);
+  if (beacon) headers[HEADER_BEACON] = String(beacon);
   return fetchJson(`${directBase(origin)}/theos`, {
     fetchImpl,
-    headers: directHeaders({ key, machineFp, laneVersion }),
+    headers,
     timeoutMs,
   });
+}
+
+/** 从 /theos 响应里取签到挑战 `check_in: {nonce, seconds}`；不合规返回 null（旧服务端）。 */
+export function normalizeCheckIn(payload = {}) {
+  const value = payload?.check_in;
+  const nonce = value?.nonce;
+  const seconds = value?.seconds;
+  if (typeof nonce !== "string" || !/^[0-9a-f]{32}$/i.test(nonce)) return null;
+  if (typeof seconds !== "number" || !(seconds > 0)) return null;
+  return { nonce: nonce.toLowerCase(), seconds };
 }
 
 /** GET /get_usage_summary（根路径，不在 /deepai_code 下）。 */

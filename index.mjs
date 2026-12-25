@@ -17,8 +17,9 @@ import {
   PROVIDER,
   USAGE_TTL_ERR_MS,
   USAGE_TTL_OK_MS,
+  VERSION,
 } from "./src/constants.mjs";
-import { directBase, getDirectModels, getTheos as getDirectTheos, getUsageSummary, normalizeAllowance, resolveLaneVersion } from "./src/direct.mjs";
+import { directBase, getDirectModels, getTheos as getDirectTheos, getUsageSummary, normalizeAllowance, normalizeCheckIn, resolveLaneVersion } from "./src/direct.mjs";
 import { createLoader, isVpnBlockedBody, normalizeIncomingUrl, guardResponse, loaderTargets, sessionAffinityHeaders } from "./src/fetch.mjs";
 import { HttpError } from "./src/http.mjs";
 import { ICON_DATA_URI } from "./src/icon.mjs";
@@ -49,8 +50,17 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
   const opts = resolveOptions(input, options);
   const lang = resolveLang(opts);
   const catalogCache = createCatalogCache();
-  const state = { lastRefreshAt: new Map(), usageCache: new Map(), checkinLockUntil: new Map() };
+  const state = { lastRefreshAt: new Map(), usageCache: new Map(), checkinLockUntil: new Map(), checkIn: new Map() };
   const fetchImpl = globalThis.fetch;
+
+  /** 识别上游"当日签到次数用尽"（403）。新文案只有 check_in_refused + temporarily unavailable。 */
+  const isCheckInRefused = (err) => {
+    if (!(err instanceof HttpError) || err.status !== 403) return false;
+    const code = String(err?.upstream?.code ?? err?.upstream?.type ?? err?.code ?? "").toLowerCase();
+    if (code === "check_in_refused" || code === "checkin_refused") return true;
+    return /restarted its? check-?in|check[_-]?in[ _-]?refused/i.test(String(err?.message ?? ""));
+  };
+  const checkInBeacon = () => `v=${VERSION};up=${Math.floor(process.uptime())};pi=0`;
 
   const log = async (level, message) => {
     try {
@@ -75,6 +85,48 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
       if (list.length === 0) throw new Error("upstream model catalog is empty");
       return list;
     });
+  }
+
+  /**
+   * 调 /theos 并维护签到握手状态。
+   *
+   * /theos 是签到通道：响应里的 `check_in.{nonce,seconds}` 要在下一次 /theos 回传到
+   * `X-DeepAI-Code-Check-In`，并附 `X-DeepAI-Code-Beacon`。不回传 nonce 时上游把
+   * 每次调用都当作"重启签到"；一天次数用尽后返回 403 check_in_refused（新文案是
+   * "DeepAI models are temporarily unavailable"）。按桌面端节奏：回传成功后
+   * seconds/2 内不再请求，直接复用上次响应。
+   */
+  async function theosFor(settings, accountId, lane) {
+    const now = Date.now();
+    if (now < (state.checkinLockUntil.get(accountId) ?? 0)) {
+      const locked = new Error(t(lang, "checkinLocked"));
+      locked.checkInLocked = true;
+      throw locked;
+    }
+    const prev = state.checkIn.get(accountId);
+    const ttlMs = prev && prev.seconds > 0 ? prev.seconds * 1000 : 0;
+    if (prev?.payload && prev.ackedAt && ttlMs > 0 && now - prev.ackedAt < ttlMs / 2) return prev.payload;
+    try {
+      const payload = await getDirectTheos(settings.origin, {
+        key: settings.key,
+        machineFp: settings.machineFp,
+        laneVersion: lane,
+        fetchImpl,
+        checkInNonce: prev?.nonce ?? "",
+        beacon: checkInBeacon(),
+      });
+      const next = normalizeCheckIn(payload);
+      state.checkIn.set(accountId, {
+        nonce: next?.nonce ?? prev?.nonce ?? "",
+        seconds: next?.seconds ?? prev?.seconds ?? 0,
+        ackedAt: Date.now(),
+        payload,
+      });
+      return payload;
+    } catch (err) {
+      if (isCheckInRefused(err)) state.checkinLockUntil.set(accountId, Date.now() + CHECKIN_LOCK_TTL_MS);
+      throw err;
+    }
   }
 
   const provider = {
@@ -118,12 +170,7 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
     try {
       const lane = await resolveLaneVersion(settings.origin, { explicit: settings.laneVersion, fetchImpl, key: settings.key });
       const [allowancePayload, summary] = await Promise.all([
-        getDirectTheos(settings.origin, {
-          key: settings.key,
-          machineFp: settings.machineFp,
-          laneVersion: lane,
-          fetchImpl,
-        }),
+        theosFor(settings, accountId, lane),
         getUsageSummary(settings.origin, {
           key: settings.key,
           machineFp: settings.machineFp,
@@ -141,8 +188,7 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
       return value;
     } catch (err) {
       // 上游"当日签到重启次数超限"（403）：锁定数小时，期间不再请求，显示中性文案
-      if (err instanceof HttpError && err.status === 403 && /restarted its check-in/i.test(String(err?.message ?? ""))) {
-        state.checkinLockUntil.set(accountId, Date.now() + CHECKIN_LOCK_TTL_MS);
+      if (isCheckInRefused(err) || err?.checkInLocked) {
         const value = {
           windows: [{ name: t(lang, "usageTodayName"), unit: "theos", aside: false, display: t(lang, "usageCheckinLocked") }],
         };
@@ -168,12 +214,7 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
 
     try {
       const lane = await resolveLaneVersion(settings.origin, { explicit: settings.laneVersion, fetchImpl, key: settings.key });
-      const payload = await getDirectTheos(settings.origin, {
-        key: settings.key,
-        machineFp: settings.machineFp,
-        laneVersion: lane,
-        fetchImpl,
-      });
+      const payload = await theosFor(settings, accountId, lane);
       const allowance = normalizeAllowance(payload);
       const prev = state.lastRefreshAt.get(accountId) ?? "";
       const out = buildDirectCheckin({ allowance, prevRefreshAt: prev, lang });
@@ -186,8 +227,7 @@ export const DeepAICodePlugin = async (input = {}, options = {}) => {
       }
       return out;
     } catch (err) {
-      if (err instanceof HttpError && err.status === 403 && /restarted its check-in/i.test(String(err?.message ?? ""))) {
-        state.checkinLockUntil.set(accountId, Date.now() + CHECKIN_LOCK_TTL_MS);
+      if (isCheckInRefused(err) || err?.checkInLocked) {
         return { outcome: "ineligible", message: t(lang, "checkinLocked") };
       }
       return { outcome: "failed", message: describeError(err, { lang }) };
@@ -233,6 +273,7 @@ export const _internal = {
   resolveLaneVersion,
   buildDirectUsage,
   buildDirectCheckin,
+  normalizeCheckIn,
   catalogFromDirect,
   modelsFromCatalog,
   fallbackModels,
